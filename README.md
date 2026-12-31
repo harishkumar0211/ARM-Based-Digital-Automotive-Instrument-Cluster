@@ -1,160 +1,137 @@
-# Digital Automotive Instrument Cluster (CAN Bus)
+# ARM-Based Real-Time Digital Automotive Instrument Cluster
 
-An embedded systems project implementing a **Digital Automotive Instrument Cluster** using two **LPC2129 (ARM7TDMI-S)** microcontrollers communicating over a **CAN (Controller Area Network)** bus. Developed as part of the embedded systems training at **Vector India**.
+An embedded automotive monitoring project built around two **NXP LPC2129 ARM7 microcontroller nodes** communicating over the **Controller Area Network (CAN)**. Node A collects vehicle-related sensor and switch inputs and transmits the packed status data. Node B receives the CAN frame, extracts the values, displays them over UART, and drives indicator LEDs.
 
-## 🏗️ System Architecture
+## Project overview
 
-The system is divided into two nodes connected via a twisted-pair CAN bus:
+The project is divided into two independent firmware nodes:
 
-* **Node A (Data Acquisition & Transmitter):** Reads analog sensor data (via ADC) and digital switch inputs (via GPIO/Interrupts), packages the data into CAN frames, and transmits them over the CAN bus.
+### Node A – Sensor and input node (CAN transmitter)
 
-* **Node B (Display & Receiver):** Receives the CAN frames from Node A and displays the real-time dashboard parameters via UART (every `100ms`).
+Node A reads the inputs, prepares a CAN data frame, and transmits it to Node B.
 
-```
-[Speed Sensor]       ---\
-[Engine Temp Sensor] ----\
-[Fuel Level Sensor]  -----\
-                           ---> [ Node A (LPC2129) ] <====(Twisted Cable CAN-BUS)====> [ Node B (LPC2129) ] ---> UART Display
-[HL SW]              -----/
-[INDI SW]            ----/
-[CEN SW]             ---/
+- **Engine temperature:** LM35 analog temperature sensor, read through the LPC2129 ADC.
+- **Speed input:** Analog speed-sensor representation, read through the ADC and scaled to a 0–100 range in the current firmware.
+- **Fuel/distance input:** Ultrasonic sensor measurement.
+- **Vehicle controls:** External-interrupt inputs for headlight, indicator, and central-lock status.
+- **Debug output:** UART0 serial messages at 9600 baud.
+- **CAN role:** Transmitter using standard identifier `0x100` and a data length code (DLC) of `5`.
 
-```
+### Node B – Display and output node (CAN receiver)
 
-### Sample Output (Node B Display)
+Node B waits for a CAN frame from Node A, checks the identifier and frame details, unpacks the received values, and updates its outputs.
 
-```
-ENGI TEMP: 30 C
-FUEL LEVEL: 70%
-SPEED: 45 kmph
-HL: 0   INDI: 0  CN: 1
+- Receives CAN messages with identifier `0x100`.
+- Extracts temperature, speed, fuel, headlight, indicator, and central-lock fields from the received data.
+- Drives output LEDs to represent the three vehicle-control states.
+- Prints the received values through UART0 at 9600 baud.
 
-Repeat for every 100ms
+## CAN communication
 
-```
+The current firmware uses **CAN1 at 125 kbps**. Node A transmits a standard data frame; Node B receives and decodes it.
 
-## 🛠️ Hardware & Software Requirements
+| CAN field | Current configuration |
+|---|---|
+| CAN controller | CAN1 |
+| Bit rate | 125 kbps |
+| Frame format | Standard (11-bit identifier) |
+| Identifier | `0x100` |
+| Frame type | Data frame (RTR = 0) |
+| DLC | `5` |
+| Transmitter | Node A |
+| Receiver | Node B |
+
+### Payload layout
+
+Node A packs the application values into `byteA` as follows. The current implementation sends `byteB` as zero.
+
+| `byteA` bits | Data |
+|---|---|
+| 7–0 | Temperature value (8-bit field) |
+| 15–8 | Speed value (8-bit field) |
+| 23–16 | Ultrasonic sensor value (8-bit field) |
+| 24 | Headlight status |
+| 25 | Indicator status |
+| 26 | Central-lock status |
+| 31–27 | Unused |
+
+Node B extracts these fields using bit masks and shifts. The three status fields are represented as `0` or `1`.
+
+## Hardware and software
 
 ### Hardware
 
-* **Microcontroller:** 2x NXP LPC2129 (ARM7) Development Boards (Vector India)
+- NXP LPC2129 microcontroller boards (two nodes)
+- CAN interface/transceiver hardware compatible with the board
+- LM35 temperature sensor
+- Analog speed input/potentiometer (used as the speed-sensor input in the firmware)
+- Ultrasonic sensor
+- Switch inputs for headlight, indicator, and central-lock controls
+- LEDs for output/status indication
+- UART-to-USB/serial connection for debugging
 
-* **CAN Transceiver:** MCP2551 (or onboard transceiver)
+### Software and peripherals
 
-* **Sensors (Simulated/Actual):**
+- Keil µVision 5
+- Embedded C
+- LPC2129 device header (`lpc21xx.h`)
+- GPIO
+- ADC
+- UART0
+- Timer0-based delay/measurement routines
+- External interrupts (EINT)
+- CAN1
 
-  * Speed Sensor (Potentiometer / ADC input)
+## Repository structure
 
-  * Engine Temperature Sensor (LM35 / Potentiometer)
+Keep the two node firmware projects separate so that their transmitter and receiver responsibilities remain clear. A suggested layout is:
 
-  * Fuel Level Sensor (Potentiometer / ADC input)
+```text
+ARM-Based-Digital-Automotive-Instrument-Cluster/
+├── NodeA/
+│   ├── main.c
+│   ├── can_driver.c
+│   ├── adc_driver.c
+│   ├── uart_driver.c
+│   ├── delay.c
+│   ├── interrupt.c
+│   └── header.h
+├── NodeB/
+│   ├── main.c
+│   ├── can_driver.c
+│   ├── uart_driver.c
+│   ├── delay.c
+│   └── header.h
+└── README.md
+```
 
-* **Switches:**
 
-  * `HL SW` – Headlight Switch
+## Build and run
 
-  * `INDI SW` – Indicator Switch
+1. Open the Node A firmware project in Keil µVision 5 and select the LPC2129 target/device.
+2. Add the Node A source and header files to the project, then build the firmware.
+3. Open the Node B firmware project, add its source and header files, and build it separately.
+4. Connect the CAN interfaces of both nodes using a compatible CAN transceiver/network. Ensure both nodes use the same CAN bit rate and that the bus is correctly terminated.
+5. Program Node A and Node B onto their respective boards.
+6. Open the UART0 serial terminals for both nodes at **9600 baud** and the serial configuration expected by the firmware.
+7. Change the sensor inputs and vehicle-control switches on Node A and observe the transmitted values and corresponding outputs on Node B.
 
-  * `CEN SW` – Center Lock / Hazard Switch
+## Important implementation notes
 
-* **Communication:** Twisted-pair cable for CAN_H and CAN_L, USB-to-UART converter (for Node B PC terminal display)
+- Node A is the **CAN transmitter** and uses `can1_tx()` to submit frames to the CAN controller's transmit buffer.
+- Node B is the **CAN receiver** and uses `can1_rx()` to read received frames and release the receive buffer.
+- Both nodes must use matching CAN timing and agree on the message identifier and payload layout.
+- The speed input is currently scaled to a 0–100 value; this is an application-level representation, not a calibrated vehicle speed measurement.
+- The ultrasonic routine and sensor conversion formulas should be calibrated and validated against the actual sensors and board clock before interpreting the displayed values as real-world measurements.
 
-### Software
+## Future improvements
 
-* **IDE / Compiler:** Keil µVision (ARM Compiler)
+- Add sensor calibration and filtering for stable readings.
+- Validate ultrasonic timing and convert the measurement into a clearly defined fuel-level estimate.
+- Add CAN receive/transmit error handling and timeout handling.
+- Add message validation and a defined payload specification shared by both nodes.
+- Improve display formatting and add fault/status indication.
 
-* **Flashing Tool:** Flash Magic
+## Project objective
 
-* **Serial Terminal:** PuTTY / Tera Term (for viewing Node B output)
-
-## 📂 Repository Structure
-
-### Node A (Transmitter)
-
-Located in `NodeA/`:
-
-* `main nodeA.c` – Main application loop for reading sensors/switches and triggering CAN transmissions.
-
-* `nodeA can_driver.c` – CAN controller initialization and frame transmission driver.
-
-* `adc_driver.c` – ADC driver for reading Speed, Engine Temp, and Fuel Level.
-
-* `NodeA Interrupt.c` – External interrupt handling for switches (`HL`, `INDI`, `CEN`).
-
-* `uart_driver.c` – UART driver for debugging.
-
-* `delay.c` – Hardware timer delay routines.
-
-* `nodeA header.h` – Function prototypes, macros, and CAN message structures.
-
-### Node B (Receiver)
-
-Located in `NodeB/`:
-
-* `nodeB main.c` – Main application loop for receiving CAN data and updating the output every 100ms.
-
-* `nodeB can_driver.c` – CAN controller initialization and frame reception driver.
-
-* `nodeB uart_driver.c` – UART driver to send formatted cluster data to the serial monitor.
-
-* `nodeB delay.c` – Hardware timer delay routines.
-
-* `nodeB header.h` – Function prototypes, macros, and CAN message structures.
-
-## ⚠️ Important Code Fix: Node A CAN Driver
-
-In the original `nodeA can_driver` source code, the CAN module was mistakenly configured for **receiving** instead of **transmitting**. Before compiling and flashing Node A, make sure the following LPC2129 CAN register configurations are updated:
-
-1. **Pin Select (`PINSEL1`):** Ensure `RD1` (Receiver) and `TD1` (Transmitter) or `RD2`/`TD2` are properly set for the CAN controller you are using (e.g., for CAN2 on LPC2129: `PINSEL1 |= 0x00014000;`).
-
-2. **CAN Transmit Function (`can_tx`):**
-
-   * Wait until the Transmit Buffer 1 is available:
-
-     ```
-     while (!(C2GSR & (1 << 3))); // Check TCS (Transmit Complete Status) or TBS1 (bit 2)
-     
-     ```
-
-   * Load the Message ID (`C2TID1`), Data Length Code (`C2TFI1`), and Data Bytes (`C2TDA1`, `C2TDB1`).
-
-   * **Trigger Transmission (instead of Receive Buffer release):**
-
-     ```
-     C2CMR = (1 << 0) | (1 << 5); // Set TR (Transmission Request) & STB1 (Select Tx Buffer 1)
-     
-     ```
-
-   *(Note: Ensure you are **not** setting `RRB` (Release Receive Buffer, bit 2) in the Node A transmit function.)*
-
-3. **Acceptance Filter (`AFMR`):** Since Node A is strictly transmitting, you can bypass the acceptance filter using `AFMR = 0x02;` (or disable it) if not receiving ACKs/frames.
-
-## 🚀 How to Run
-
-1. **Fix & Compile Node A:**
-
-   * Convert the `.pdf` source files to `.c`/`.h` files (if not already done) and create a Keil project for **LPC2129**.
-
-   * Apply the `nodeA can_driver` transmission fix mentioned above.
-
-   * Build to generate the `.hex` file and flash it to the first LPC2129 board using **Flash Magic**.
-
-2. **Compile Node B:**
-
-   * Create a separate Keil project for **Node B**, build the `.hex` file, and flash it to the second LPC2129 board.
-
-3. **Connect the Hardware:**
-
-   * Wire `CAN_H` to `CAN_H` and `CAN_L` to `CAN_L` between both boards using a twisted pair cable.
-
-   * Connect Node B's UART0 to your PC and open **Tera Term / PuTTY** at the configured baud rate (e.g., `9600` bps).
-
-4. **Test:**
-
-   * Vary the potentiometers (Speed, Temp, Fuel) and toggle the switches on Node A.
-
-   * Observe the live updates on Node B's serial terminal every 100ms.
-
-## 👥 Acknowledgements
-
-* Developed at **Vector India** as part of the Embedded Systems course.
+To demonstrate a two-node embedded automotive monitoring architecture using sensor acquisition, external interrupts, UART debugging, and CAN-based communication between LPC2129 microcontrollers.
